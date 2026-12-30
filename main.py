@@ -21,7 +21,7 @@ app.add_middleware(
 
 APP_API_KEY = os.environ.get("APP_API_KEY", "")
 groq_client = Groq(api_key=os.environ.get("GROQ_API_KEY"), timeout=18.0, max_retries=0)
-VERSION = "2026-12-30.3"
+VERSION = "2026-12-31.1"
 TURBO = "whisper-large-v3-turbo"
 ACCURATE = "whisper-large-v3"
 # Process-local, per-model admission control. Never retain recordings,
@@ -70,6 +70,12 @@ def speech_options(language):
         )}
         if language == "accurate-hi":
             options["language"] = "hi"
+            # Show Hindi postpositions followed by English articles in
+            # ordinary conversation. Never rewrite words after decoding.
+            options["prompt"] += (
+                " उनके लिए a short message था। हमारे पास an old laptop है। "
+                "मेरे लिए समय नहीं है। इसके बाद the next page दिखता है।"
+            )
         return options
     if language in ("desktop", "desktop-hi"):
         options = {"prompt": DESKTOP_CONTEXT}

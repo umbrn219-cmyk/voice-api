@@ -112,6 +112,18 @@ class HandlerTests(IsolatedAsyncioTestCase):
             self.assertNotIn("secret", self.response.headers)
         self.create.assert_not_called()
 
+    async def test_code_switch_context_is_limited_to_hindi_accuracy_mode(self):
+        base = self.api.speech_options("accurate")
+        hindi = self.api.speech_options("accurate-hi")
+        self.assertIn("लिए a ", hindi["prompt"])
+        self.assertNotIn("लिए a ", base["prompt"])
+        self.assertEqual(self.api.speech_options("accurate"), base)
+        self.assertEqual(self.api.speech_options("auto"), {})
+        self.create.return_value = SimpleNamespace(text="यह मेरा linear algebra का lesson है")
+        result = await self.api.speech_to_text(self.response, self.file, "fixture", "accurate-hi")
+        self.assertEqual(result["text"], self.create.return_value.text)
+        self.create.assert_called_once()
+
     async def test_shared_cooldown_no_automatic_replay_and_recovery(self):
         limited = RuntimeError("private")
         limited.status_code = 429

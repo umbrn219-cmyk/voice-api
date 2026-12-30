@@ -19,7 +19,7 @@ app.add_middleware(
 
 APP_API_KEY = os.environ.get("APP_API_KEY", "")
 groq_client = Groq(api_key=os.environ.get("GROQ_API_KEY"), timeout=18.0, max_retries=0)
-VERSION = "2026-12-30.1"
+VERSION = "2026-12-30.2"
 MIXED_CONTEXT = (
     "हिंदी और English की बातचीत। हिंदी शब्द देवनागरी में, English words "
     "and application names in English. Hinglish."
@@ -33,6 +33,17 @@ def verify_key(x_api_key):
         raise HTTPException(status_code=401, detail="Invalid API key")
 
 
+# Give the recognizer script and spelling context only. No user history,
+# addresses, sample commands or per-request vocabulary go into this hint.
+DESKTOP_CONTEXT = (
+    "कंप्यूटर की भाषा हिन्दी और English है। "
+    "Desktop, Settings, Notepad, Calculator, Calendar, Chrome, Paint, "
+    "File Explorer, browser, window, file, folder, document, screenshot, "
+    "Downloads, task, reminder, email. "
+    "बताइए, दीजिए, पढ़, दिखाइए, बना, रोक, लिख, खोल, कीजिए, बंद, मत, नहीं।"
+)
+
+
 def speech_options(language):
     if language == "auto":
         return {}
@@ -42,6 +53,11 @@ def speech_options(language):
         return {"language": "hi", "prompt": MIXED_CONTEXT}
     if language == "multilingual":
         return {"prompt": MIXED_CONTEXT}
+    if language in ("desktop", "desktop-hi"):
+        options = {"prompt": DESKTOP_CONTEXT}
+        if language == "desktop-hi":
+            options["language"] = "hi"
+        return options
     raise HTTPException(status_code=422, detail="Unsupported language")
 
 

@@ -50,6 +50,17 @@ class HandlerTests(IsolatedAsyncioTestCase):
             self.assertEqual("prompt" in options, language in ("hinglish", "multilingual"))
             self.assertEqual(self.response.headers["X-Voice-Language"], language)
 
+    async def test_desktop_context_is_opt_in_and_server_owned(self):
+        for mode in ("desktop", "desktop-hi"):
+            await self.api.speech_to_text(self.response, self.file, "fixture", mode)
+            options = self.create.call_args.kwargs
+            self.assertEqual(options["prompt"], self.api.DESKTOP_CONTEXT)
+            self.assertEqual(options.get("language"), "hi" if mode == "desktop-hi" else None)
+            self.assertEqual(self.response.headers["X-Voice-Language"], mode)
+            self.assertEqual(options["model"], "whisper-large-v3-turbo")
+        self.assertEqual(self.api.speech_options("auto"), {})
+        self.assertNotEqual(self.api.DESKTOP_CONTEXT, self.api.MIXED_CONTEXT)
+
     async def test_missing_config_or_key_and_invalid_language_never_reach_provider(self):
         for key, mode, code in ((None, "auto", 401), ("wrong", "auto", 401),
                                 ("fixture", "unknown", 422), ("fixture", "auto", 503)):

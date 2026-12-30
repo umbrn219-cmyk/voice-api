@@ -32,6 +32,7 @@ class HandlerTests(IsolatedAsyncioTestCase):
         with patch.dict("sys.modules", providers), patch.dict(os.environ, APP_API_KEY="fixture"):
             spec.loader.exec_module(self.api)
         self.create = self.api.groq_client.audio.transcriptions.create
+        self.api.groq_client.audio.transcriptions.with_raw_response = None
         self.create.return_value = SimpleNamespace(text="नमस्ते World")
         self.file = SimpleNamespace(filename="voice.mp3", read=AsyncMock(return_value=b"fixed"))
         self.response = SimpleNamespace(headers={})
@@ -86,7 +87,7 @@ class HandlerTests(IsolatedAsyncioTestCase):
         limited = RuntimeError("internal detail")
         limited.status_code = 429
         limited.response = SimpleNamespace(headers={"retry-after": "9"})
-        for error, code in ((limited, 429), (TimeoutError(), 504), (RuntimeError("internal detail"), 502)):
+        for error, code in ((TimeoutError(), 504), (RuntimeError("internal detail"), 502), (limited, 429)):
             self.create.side_effect = error
             with self.assertRaises(HttpError) as caught:
                 await self.api.speech_to_text(self.response, self.file, "fixture")
@@ -94,6 +95,42 @@ class HandlerTests(IsolatedAsyncioTestCase):
             self.assertNotIn("internal detail", caught.exception.detail)
             if code == 429:
                 self.assertEqual(caught.exception.headers["Retry-After"], "9")
+
+    async def test_model_selection_and_remaining_header_allowlist(self):
+        raw = MagicMock()
+        self.api.groq_client.audio.transcriptions.with_raw_response = raw
+        raw.create.return_value.parse.return_value = self.create.return_value
+        for mode, quota in (("accurate", "12"), ("accurate-hi", "0"), ("auto", "not numeric")):
+            self.response.headers.clear()
+            raw.create.return_value.headers = {"x-ratelimit-remaining-requests": quota, "secret": "private"}
+            result = await self.api.speech_to_text(self.response, self.file, "fixture", mode)
+            self.assertEqual(result, {"text": "नमस्ते World"})
+            options = raw.create.call_args.kwargs
+            self.assertEqual(options["model"], self.api.TURBO if mode == "auto" else self.api.ACCURATE)
+            self.assertEqual(options.get("language"), "hi" if mode == "accurate-hi" else None)
+            self.assertEqual(self.response.headers.get("X-Voice-Remaining"), quota if quota.isdigit() else None)
+            self.assertNotIn("secret", self.response.headers)
+        self.create.assert_not_called()
+
+    async def test_shared_cooldown_no_automatic_replay_and_recovery(self):
+        limited = RuntimeError("private")
+        limited.status_code = 429
+        limited.response = SimpleNamespace(headers={"retry-after": "863.2"})
+        self.create.side_effect = [limited, self.create.return_value]
+        with patch.object(self.api, "time", SimpleNamespace(monotonic=MagicMock(return_value=100))) as clock:
+            for now, mode, wait in [(100, "desktop-hi", "864"), (963, "auto", "1")]:
+                clock.monotonic.return_value = now
+                with self.assertRaises(HttpError) as caught:
+                    await self.api.speech_to_text(self.response, self.file, "fixture", mode)
+                self.assertEqual(caught.exception.status_code, 429)
+                self.assertEqual(caught.exception.headers["Retry-After"], wait)
+                self.assertEqual(self.create.call_count, 1)
+                self.assertEqual(self.file.read.await_count, 1)
+            clock.monotonic.return_value = 964
+            await self.api.speech_to_text(self.response, self.file, "fixture")
+            self.assertEqual(self.create.call_count, 2)
+        for bad in ["-1", "not a number", None, "inf", "nan", "1e10"]:
+            self.assertIsNone(self.api.seconds_until_retry(bad))
 
     async def test_tts_plays_first_chunk_once_and_preserves_stream(self):
         async def chunks():
